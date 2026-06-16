@@ -1,0 +1,38 @@
+========================================
+SỬA LỖI TRÙNG TÀI KHOẢN ADMIN
+========================================
+
+Vấn đề: Có 2 tài khoản admin với cùng username "admin"
+- ID 15: admin / minh.vo@example.com
+- ID 21: admin / admin@jewelry.com
+
+Giải pháp: Xóa tài khoản trùng và cập nhật mật khẩu cho tài khoản còn lại
+
+========================================
+CHẠY TRONG TINKER
+========================================
+
+1. Xóa tài khoản admin ID 21 (mới tạo):
+----------------------------------------
+App\Models\User::where('id', 21)->delete();
+
+2. Cập nhật mật khẩu cho admin ID 15:
+-------------------------------------
+$admin = App\Models\User::find(15);
+$admin->password = bcrypt('admin123');
+$admin->save();
+
+3. Kiểm tra lại:
+----------------
+App\Models\User::where('username', 'admin')->get();
+
+Bạn sẽ chỉ thấy 1 tài khoản admin duy nhất.
+
+========================================
+THÔNG TIN ĐĂNG NHẬP ADMIN
+========================================
+Username: admin
+Password: admin123
+
+Sau khi chạy xong, đăng nhập tại: http://127.0.0.1:8000/login
+
