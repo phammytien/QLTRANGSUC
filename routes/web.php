@@ -40,6 +40,8 @@ Route::post('/register', [AuthController::class, 'register'])->name('auth.regist
 Route::prefix('chatbox')->name('user.chatbox.')->group(function () {
     Route::get('/', [ChatboxController::class, 'index'])->name('index');
     Route::post('/send', [ChatboxController::class, 'sendMessage'])->name('send');
+    Route::get('/sync', [ChatboxController::class, 'syncMessages'])->name('sync');
+    Route::get('/unread', [ChatboxController::class, 'unreadCount'])->name('unread');
 });
 
 // Forgot Password
@@ -132,6 +134,14 @@ Route::middleware('auth')->group(function () {
             Route::delete('/{id}', [AdminReviewController::class, 'destroy'])->name('destroy')->whereNumber('id');
             Route::patch('/{id}/restore', [AdminReviewController::class, 'restore'])->name('restore')->whereNumber('id');
             Route::delete('/{id}/force', [AdminReviewController::class, 'forceDelete'])->name('force-delete')->whereNumber('id');
+        });
+
+        // Quản lý Chat trực tuyến
+        Route::prefix('chat')->name('chat.')->group(function () {
+            Route::get('/', [\App\Http\Controllers\Admin\AdminChatController::class, 'index'])->name('index');
+            Route::get('/unread-count', [\App\Http\Controllers\Admin\AdminChatController::class, 'unreadCount'])->name('unread-count');
+            Route::get('/{sessionId}', [\App\Http\Controllers\Admin\AdminChatController::class, 'show'])->name('show');
+            Route::post('/{sessionId}/reply', [\App\Http\Controllers\Admin\AdminChatController::class, 'reply'])->name('reply');
         });
     });
 

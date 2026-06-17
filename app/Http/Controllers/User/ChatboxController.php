@@ -12,7 +12,40 @@ class ChatboxController extends Controller
     public function index()
     {
         $aiStatus = $this->checkAIStatus();
-        return view('user.chatbox.index', compact('aiStatus'));
+        
+        $sessionId = session()->getId();
+        $userId = auth()->id();
+
+        // Đánh dấu toàn bộ tin nhắn chưa đọc của admin trong cuộc hội thoại này là đã đọc
+        \App\Models\ChatMessage::where(function ($query) use ($sessionId, $userId) {
+                $query->where('session_id', $sessionId);
+                if ($userId) {
+                    $query->orWhere('user_id', $userId);
+                }
+            })
+            ->where('sender', 'admin')
+            ->where('is_read', false)
+            ->update(['is_read' => true]);
+        
+        // Lấy lịch sử nhắn tin để hiển thị lại khi F5
+        $messages = \App\Models\ChatMessage::where(function ($query) use ($sessionId, $userId) {
+                $query->where('session_id', $sessionId);
+                if ($userId) {
+                    $query->orWhere('user_id', $userId);
+                }
+            })
+            ->orderBy('created_at', 'asc')
+            ->get()
+            ->map(function ($msg) {
+                return [
+                    'id' => $msg->id,
+                    'sender' => $msg->sender,
+                    'message' => $msg->message,
+                    'timestamp' => $msg->created_at->format('H:i')
+                ];
+            });
+
+        return view('user.chatbox.index', compact('aiStatus', 'messages'));
     }
 
     private function checkAIStatus()
@@ -31,15 +64,168 @@ class ChatboxController extends Controller
         ]);
 
         $userMessage = $request->input('message');
+        $sessionId = session()->getId();
+        $userId = auth()->id();
 
-        // Tích hợp AI chatbot response đơn giản
+        // 1. Lưu tin nhắn của User vào Database
+        $userMsg = \App\Models\ChatMessage::create([
+            'session_id' => $sessionId,
+            'user_id' => $userId,
+            'message' => $userMessage,
+            'sender' => 'user',
+            'is_read' => false
+        ]);
+
+        // 2. Kiểm tra xem có tin nhắn gần đây của Admin hay không (trong vòng 30 phút)
+        // Nếu đã có tin nhắn của Admin, chúng ta chuyển cuộc trò chuyện sang chế độ hỗ trợ trực tiếp và tắt tự động trả lời của Bot.
+        $hasRecentAdmin = \App\Models\ChatMessage::where(function ($query) use ($sessionId, $userId) {
+                $query->where('session_id', $sessionId);
+                if ($userId) {
+                    $query->orWhere('user_id', $userId);
+                }
+            })
+            ->where('sender', 'admin')
+            ->where('created_at', '>=', now()->subMinutes(30))
+            ->exists();
+
+        if ($hasRecentAdmin) {
+            return response()->json([
+                'success' => true,
+                'user_message' => $userMessage,
+                'bot_response' => null, // Không trả lời tự động, để admin chat
+                'msg_id' => $userMsg->id,
+                'timestamp' => now()->format('H:i')
+            ]);
+        }
+
+        // 3. Tích hợp AI chatbot response
         $botResponse = $this->generateAIResponse($userMessage);
+
+        // Phát hiện danh mục sản phẩm từ tin nhắn của người dùng để bổ sung card gợi ý
+        $categoryIds = [];
+        $messageLower = mb_strtolower($userMessage, 'UTF-8');
+        
+        if (str_contains($messageLower, 'dây chuyền') || str_contains($messageLower, 'vòng cổ') || str_contains($messageLower, 'dây cổ') || str_contains($messageLower, 'mặt dây')) {
+            $categoryIds = [4, 6]; // Dây chuyền và Vòng cổ
+        } elseif (str_contains($messageLower, 'nhẫn')) {
+            $categoryIds = [2]; // Nhẫn
+        } elseif (str_contains($messageLower, 'vòng tay') || str_contains($messageLower, 'lắc tay') || str_contains($messageLower, 'lắc')) {
+            $categoryIds = [3]; // Lắc tay
+        } elseif (str_contains($messageLower, 'bông tai') || str_contains($messageLower, 'hoa tai') || str_contains($messageLower, 'khuyên tai')) {
+            $categoryIds = [5]; // Hoa tai
+        }
+
+        if (!empty($categoryIds)) {
+            $products = \App\Models\Jewelry::with(['jewelryFiles.file'])
+                ->whereIn('category_id', $categoryIds)
+                ->where('is_deleted', false)
+                ->inRandomOrder()
+                ->limit(3)
+                ->get();
+
+            if ($products->isNotEmpty()) {
+                $productsHtml = '<div class="chat-product-gallery">';
+                foreach ($products as $product) {
+                    $fileRelation = $product->jewelryFiles->where('is_main', true)->first() 
+                        ?? $product->jewelryFiles->first();
+                    $imageUrl = $fileRelation && $fileRelation->file
+                        ? \App\Helpers\ImageHelper::getImageUrl($fileRelation->file->path)
+                        : asset('img/no-image.png');
+                    
+                    $detailUrl = route('jewelry.detail', $product->id);
+                    $priceFormatted = number_format($product->price, 0, ',', '.') . ' ₫';
+                    
+                    $productsHtml .= '
+                        <div class="chat-product-card">
+                            <img class="chat-product-image" src="' . $imageUrl . '" alt="' . e($product->name) . '">
+                            <div class="chat-product-info">
+                                <div class="chat-product-name" title="' . e($product->name) . '">' . e($product->name) . '</div>
+                                <div class="chat-product-price">' . $priceFormatted . '</div>
+                                <a class="chat-product-btn" href="' . $detailUrl . '" target="_blank">Xem chi tiết</a>
+                            </div>
+                        </div>';
+                }
+                $productsHtml .= '</div>';
+                
+                $botResponse .= '<br>' . $productsHtml;
+            }
+        }
+
+        // 4. Lưu tin nhắn của Bot vào Database
+        $botMsg = \App\Models\ChatMessage::create([
+            'session_id' => $sessionId,
+            'user_id' => $userId,
+            'message' => $botResponse,
+            'sender' => 'bot',
+            'is_read' => true
+        ]);
 
         return response()->json([
             'success' => true,
             'user_message' => $userMessage,
             'bot_response' => $botResponse,
+            'msg_id' => $userMsg->id,
+            'bot_msg_id' => $botMsg->id,
             'timestamp' => now()->format('H:i')
+        ]);
+    }
+
+    public function syncMessages(Request $request)
+    {
+        $sessionId = session()->getId();
+        $userId = auth()->id();
+        $lastId = (int) $request->input('last_id', 0);
+
+        // Lấy tất cả tin nhắn mới hơn lastId của session này
+        $messages = \App\Models\ChatMessage::where(function ($query) use ($sessionId, $userId) {
+                $query->where('session_id', $sessionId);
+                if ($userId) {
+                    $query->orWhere('user_id', $userId);
+                }
+            })
+            ->where('id', '>', $lastId)
+            ->orderBy('created_at', 'asc')
+            ->get();
+
+        // Đánh dấu các tin nhắn của admin mới được đồng bộ về client là đã đọc
+        $adminMsgIds = $messages->where('sender', 'admin')->where('is_read', false)->pluck('id');
+        if ($adminMsgIds->isNotEmpty()) {
+            \App\Models\ChatMessage::whereIn('id', $adminMsgIds)->update(['is_read' => true]);
+        }
+
+        $mappedMessages = $messages->map(function ($msg) {
+            return [
+                'id' => $msg->id,
+                'sender' => $msg->sender,
+                'message' => $msg->message,
+                'timestamp' => $msg->created_at->format('H:i')
+            ];
+        });
+
+        return response()->json([
+            'success' => true,
+            'messages' => $mappedMessages
+        ]);
+    }
+
+    public function unreadCount()
+    {
+        $sessionId = session()->getId();
+        $userId = auth()->id();
+
+        $unreadCount = \App\Models\ChatMessage::where(function ($query) use ($sessionId, $userId) {
+                $query->where('session_id', $sessionId);
+                if ($userId) {
+                    $query->orWhere('user_id', $userId);
+                }
+            })
+            ->where('sender', 'admin')
+            ->where('is_read', false)
+            ->count();
+
+        return response()->json([
+            'success' => true,
+            'unread_count' => $unreadCount
         ]);
     }
 
@@ -155,7 +341,7 @@ class ChatboxController extends Controller
                     'temperature' => 0.7,
                     'topK' => 40,
                     'topP' => 0.95,
-                    'maxOutputTokens' => 200,
+                    'maxOutputTokens' => 2000,
                 ]
             ];
 

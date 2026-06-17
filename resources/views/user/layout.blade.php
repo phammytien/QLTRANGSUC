@@ -1282,7 +1282,7 @@
                                 <div class="dropdown user-dropdown">
                                     <a href="#" class="user-btn user-avatar-btn dropdown-toggle" data-toggle="dropdown"
                                         aria-haspopup="true" aria-expanded="false" title="Tài khoản">
-                                        @php($avatar = Auth::user()->avatar)
+                                        <?php $avatar = Auth::user()->avatar; ?>
                                         @if($avatar)
                                         <img src="{{ \App\Helpers\ImageHelper::getImageUrl($avatar) }}" alt="avatar"
                                             style="width:100%;height:100%;object-fit:cover;border-radius:50%">
@@ -1341,8 +1341,25 @@
                         </li>
 
                         <li class="nav-item">
-                            <a href="{{ route('user.chatbox.index') }}">
+                            @php
+                                $unreadChatCount = 0;
+                                try {
+                                    $sessionId = session()->getId();
+                                    $userId = auth()->id();
+                                    $unreadChatCount = \App\Models\ChatMessage::where(function ($query) use ($sessionId, $userId) {
+                                            $query->where('session_id', $sessionId)
+                                                  ->when($userId, function($q) use ($userId) {
+                                                      return $q->orWhere('user_id', $userId);
+                                                  });
+                                        })
+                                        ->where('sender', 'admin')
+                                        ->where('is_read', false)
+                                        ->count();
+                                } catch (\Exception $e) {}
+                            @endphp
+                            <a href="{{ route('user.chatbox.index') }}" style="position: relative; display: inline-flex; align-items: center; gap: 5px;">
                                 <i class="fa fa-robot"></i> Chatbox AI
+                                <span class="chat-unread-badge" id="layoutChatUnreadBadge" style="background-color: #ff3333; color: white; border-radius: 10px; padding: 2px 6px; font-size: 10px; font-weight: bold; line-height: 1; {{ $unreadChatCount > 0 ? '' : 'display: none;' }}">{{ $unreadChatCount }}</span>
                             </a>
                         </li>
 
@@ -2114,12 +2131,50 @@
 
     <!-- Floating Chatbox Button -->
     @if(Auth::check() && Auth::user()->getRoleName() === 'customer')
-    <div class="floating-chatbox">
+    <div class="floating-chatbox" style="position: fixed; bottom: 30px; right: 30px; z-index: 1000;">
         <a href="{{ route('user.chatbox.index') }}" class="chatbox-float-btn" title="Trợ lý AI">
             <i class="fa fa-robot"></i>
             <span class="chat-notification">Tư vấn AI</span>
         </a>
+        <span class="chat-unread-badge-float" id="floatChatUnreadBadge" style="position: absolute; top: -5px; right: -5px; background-color: #ff3333; color: white; border-radius: 50%; width: 20px; height: 20px; font-size: 11px; font-weight: bold; line-height: 20px; text-align: center; z-index: 1010; box-shadow: 0 2px 5px rgba(0,0,0,0.2); {{ isset($unreadChatCount) && $unreadChatCount > 0 ? '' : 'display: none;' }}">{{ $unreadChatCount ?? 0 }}</span>
     </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            function updateUnreadChatBadges() {
+                if (window.location.pathname.includes('/chatbox')) {
+                    const navbarBadge = document.getElementById('layoutChatUnreadBadge');
+                    const floatBadge = document.getElementById('floatChatUnreadBadge');
+                    if (navbarBadge) navbarBadge.style.display = 'none';
+                    if (floatBadge) floatBadge.style.display = 'none';
+                    return;
+                }
+
+                fetch('{{ route("user.chatbox.unread") }}')
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data.success) {
+                            const count = data.unread_count;
+                            const navbarBadge = document.getElementById('layoutChatUnreadBadge');
+                            const floatBadge = document.getElementById('floatChatUnreadBadge');
+
+                            if (navbarBadge) {
+                                navbarBadge.textContent = count;
+                                navbarBadge.style.display = count > 0 ? 'inline-block' : 'none';
+                            }
+                            if (floatBadge) {
+                                floatBadge.textContent = count;
+                                floatBadge.style.display = count > 0 ? 'inline-block' : 'none';
+                            }
+                        }
+                    })
+                    .catch(err => console.error('Error fetching unread chat count:', err));
+            }
+
+            updateUnreadChatBadges();
+            setInterval(updateUnreadChatBadges, 5000);
+        });
+    </script>
 
     <style>
         .floating-chatbox {

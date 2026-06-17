@@ -33,6 +33,38 @@
         @yield('content')
     </div>
     @include('admin.layouts.footer')
+    
+    <script>
+        // Poll unread chat count for admin sidebar
+        (function() {
+            const badge = document.getElementById('adminSidebarChatBadge');
+            
+            window.checkAdminUnreadChat = function() {
+                if (!badge) return;
+                fetch('{{ route("admin.chat.unread-count") }}')
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data.success) {
+                            if (data.unread_count > 0) {
+                                badge.textContent = data.unread_count;
+                                badge.style.display = 'inline-block';
+                            } else {
+                                badge.style.display = 'none';
+                            }
+                        }
+                    })
+                    .catch(err => console.error('Error checking admin unread chat:', err));
+            };
+
+            // Initial check if badge is loaded
+            if (badge) {
+                window.checkAdminUnreadChat();
+                // Check every 15 seconds
+                setInterval(window.checkAdminUnreadChat, 15000);
+            }
+        })();
+    </script>
+
     @stack('scripts')
 </body>
 

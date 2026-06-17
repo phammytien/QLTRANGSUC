@@ -77,6 +77,20 @@
                 <span>Đánh giá</span>
             </a>
         </li>
+        <li class="{{ request()->is('admin/chat*') ? 'active' : '' }}">
+            <a href="{{ route('admin.chat.index') }}" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
+                <span style="display: flex; align-items: center; gap: 10px;">
+                    <i class="fa-solid fa-comments"></i>
+                    <span>Tư vấn khách hàng</span>
+                </span>
+                @php
+                    $totalUnreadChat = \App\Models\ChatMessage::where('sender', 'user')
+                        ->where('is_read', false)
+                        ->count();
+                @endphp
+                <span class="chat-admin-badge" id="adminSidebarChatBadge" style="background-color: #ff3333; color: white; font-size: 11px; font-weight: bold; border-radius: 10px; padding: 2px 6px; {{ $totalUnreadChat > 0 ? '' : 'display: none;' }}">{{ $totalUnreadChat }}</span>
+            </a>
+        </li>
         <li>
             <a href="#" id="admin-logout-btn" style="color: #fff;">
                 <i class="fas fa-sign-out-alt"></i>

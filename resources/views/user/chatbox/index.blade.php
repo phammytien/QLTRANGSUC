@@ -83,6 +83,11 @@
         color: var(--galaxy-blue);
     }
 
+    .message.admin .message-avatar {
+        background: #2e7d32;
+        color: white;
+    }
+
     .message-content {
         max-width: 70%;
         padding: 12px 16px;
@@ -100,6 +105,13 @@
         background: white;
         color: var(--text-dark);
         border: 1px solid #e9ecef;
+        border-bottom-left-radius: 5px;
+    }
+
+    .message.admin .message-content {
+        background: #e8f5e9;
+        color: #1b5e20;
+        border: 1px solid #c8e6c9;
         border-bottom-left-radius: 5px;
     }
 
@@ -233,6 +245,85 @@
         border-color: var(--galaxy-blue);
     }
 
+    /* Chat product gallery */
+    .chat-product-gallery {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin-top: 15px;
+        width: 100%;
+    }
+
+    .chat-product-card {
+        background: var(--white, #fff);
+        border: 1px solid var(--border-light, #e9ecef);
+        border-radius: 10px;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        transition: all 0.3s ease;
+        box-shadow: 0 4px 10px rgba(0, 0, 0, 0.02);
+    }
+
+    .chat-product-card:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 8px 20px rgba(26, 35, 126, 0.08);
+        border-color: var(--galaxy-blue);
+    }
+
+    .chat-product-image {
+        width: 100%;
+        height: 120px;
+        object-fit: cover;
+        background: #f8f9fa;
+        border-bottom: 1px solid #e9ecef;
+    }
+
+    .chat-product-info {
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        flex-grow: 1;
+    }
+
+    .chat-product-name {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-dark, #333);
+        margin-bottom: 5px;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        height: 36px;
+        line-height: 1.4;
+    }
+
+    .chat-product-price {
+        font-size: 14px;
+        font-weight: bold;
+        color: var(--galaxy-blue);
+        margin-bottom: 8px;
+    }
+
+    .chat-product-btn {
+        background: var(--galaxy-blue);
+        color: white !important;
+        text-align: center;
+        padding: 6px 12px;
+        border-radius: 20px;
+        font-size: 12px;
+        text-decoration: none;
+        font-weight: 500;
+        transition: background 0.2s ease;
+        margin-top: auto;
+        display: block;
+    }
+
+    .chat-product-btn:hover {
+        background: var(--galaxy-blue-dark);
+    }
+
     /* Responsive */
     @media (max-width: 768px) {
         .chatbox-container {
@@ -264,7 +355,8 @@
         </div>
 
         <div class="chat-messages" id="chatMessages">
-            <div class="welcome-message">
+            @if($messages->isEmpty())
+            <div class="welcome-message" id="welcomeMessage">
                 <div class="message bot">
                     <div class="message-avatar">
                         <i class="fa fa-robot"></i>
@@ -287,6 +379,32 @@
                     </div>
                 </div>
             </div>
+            @else
+                @foreach($messages as $msg)
+                <div class="message {{ $msg['sender'] }}" data-msg-id="{{ $msg['id'] }}">
+                    <div class="message-avatar">
+                        @if($msg['sender'] === 'user')
+                            {{ Auth::check() ? substr(Auth::user()->username ?? Auth::user()->fullname ?? Auth::user()->email, 0, 1) : 'U' }}
+                        @elseif($msg['sender'] === 'admin')
+                            <i class="fa-solid fa-headset"></i>
+                        @else
+                            <i class="fa fa-robot"></i>
+                        @endif
+                    </div>
+                    <div class="message-content">
+                        @if($msg['sender'] === 'bot')
+                            <span class="message-label" style="font-size: 10px; font-weight: 700; color: #bfa76a; margin-bottom: 4px; display: block; text-transform: uppercase; letter-spacing: 0.5px;">Trợ lý AI</span>
+                        @elseif($msg['sender'] === 'admin')
+                            <span class="message-label" style="font-size: 10px; font-weight: 700; color: #2e7d32; margin-bottom: 4px; display: block; text-transform: uppercase; letter-spacing: 0.5px;">Nhân viên tư vấn</span>
+                        @elseif($msg['sender'] === 'user')
+                            <span class="message-label" style="font-size: 10px; font-weight: 700; color: rgba(255,255,255,0.8); margin-bottom: 4px; display: block; text-transform: uppercase; letter-spacing: 0.5px;">Bạn</span>
+                        @endif
+                        {!! $msg['message'] !!}
+                        <div class="message-time">{{ $msg['timestamp'] }}</div>
+                    </div>
+                </div>
+                @endforeach
+            @endif
         </div>
 
         <div class="typing-indicator" id="typingIndicator">
@@ -324,6 +442,15 @@
         const sendButton = document.getElementById('sendButton');
         const typingIndicator = document.getElementById('typingIndicator');
 
+        // Khởi tạo lastMessageId từ danh sách tin nhắn hiện có
+        let lastMessageId = {{ $messages->isNotEmpty() ? $messages->last()['id'] : 0 }};
+
+        // Tự động cuộn xuống cuối khi load trang
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+
+        // Bắt đầu Polling đồng bộ tin nhắn mỗi 3 giây
+        setInterval(syncMessages, 3000);
+
         chatForm.addEventListener('submit', function(e) {
             e.preventDefault();
             sendMessage();
@@ -340,20 +467,26 @@
             const message = messageInput.value.trim();
             if (!message) return;
 
-            // Disable input and button
+            // Vô hiệu hóa input khi đang gửi
             messageInput.disabled = true;
             sendButton.disabled = true;
 
-            // Add user message to chat
-            addMessage(message, 'user');
+            // Ẩn welcome message nếu có
+            const welcomeMsg = document.getElementById('welcomeMessage');
+            if (welcomeMsg) {
+                welcomeMsg.style.display = 'none';
+            }
 
-            // Clear input
+            // Thêm tin nhắn của user vào khung chat (tạm thời chưa có ID, sẽ cập nhật sau)
+            const tempMsgNode = addMessage(message, 'user');
+
+            // Xóa input
             messageInput.value = '';
 
-            // Show typing indicator
+            // Hiển thị trạng thái đang nhập
             showTypingIndicator();
 
-            // Send message to server
+            // Gửi dữ liệu lên Server
             fetch('{{ route("user.chatbox.send") }}', {
                     method: 'POST',
                     headers: {
@@ -366,14 +499,29 @@
                 })
                 .then(response => response.json())
                 .then(data => {
-                    // Hide typing indicator
                     hideTypingIndicator();
 
                     if (data.success) {
-                        // Add bot response with delay for natural feel
-                        setTimeout(() => {
-                            addMessage(data.bot_response, 'bot');
-                        }, 500);
+                        // Cập nhật ID thực cho tin nhắn user vừa gửi
+                        if (data.msg_id) {
+                            tempMsgNode.setAttribute('data-msg-id', data.msg_id);
+                            if (data.msg_id > lastMessageId) {
+                                lastMessageId = data.msg_id;
+                            }
+                        }
+
+                        // Nếu có phản hồi từ Bot, hiển thị và cập nhật ID
+                        if (data.bot_response) {
+                            setTimeout(() => {
+                                const botMsgNode = addMessage(data.bot_response, 'bot', data.timestamp);
+                                if (data.bot_msg_id) {
+                                    botMsgNode.setAttribute('data-msg-id', data.bot_msg_id);
+                                    if (data.bot_msg_id > lastMessageId) {
+                                        lastMessageId = data.bot_msg_id;
+                                    }
+                                }
+                            }, 500);
+                        }
                     } else {
                         addMessage('Xin lỗi, có lỗi xảy ra. Vui lòng thử lại.', 'bot');
                     }
@@ -384,28 +532,45 @@
                     addMessage('Xin lỗi, không thể kết nối. Vui lòng thử lại.', 'bot');
                 })
                 .finally(() => {
-                    // Re-enable input and button
                     messageInput.disabled = false;
                     sendButton.disabled = false;
                     messageInput.focus();
                 });
         }
 
-        function addMessage(content, sender) {
+        function addMessage(content, sender, timestamp = null, msgId = null) {
             const messageDiv = document.createElement('div');
             messageDiv.className = `message ${sender}`;
+            if (msgId) {
+                messageDiv.setAttribute('data-msg-id', msgId);
+            }
 
             const avatar = document.createElement('div');
             avatar.className = 'message-avatar';
-            avatar.innerHTML = sender === 'user' ? getFirstLetter() : '<i class="fa fa-robot"></i>';
+            if (sender === 'user') {
+                avatar.innerHTML = getFirstLetter();
+            } else if (sender === 'admin') {
+                avatar.innerHTML = '<i class="fa-solid fa-headset"></i>';
+            } else {
+                avatar.innerHTML = '<i class="fa fa-robot"></i>';
+            }
 
             const messageContent = document.createElement('div');
             messageContent.className = 'message-content';
-            messageContent.innerHTML = content;
+            
+            let labelHtml = '';
+            if (sender === 'bot') {
+                labelHtml = '<span class="message-label" style="font-size: 10px; font-weight: 700; color: #bfa76a; margin-bottom: 4px; display: block; text-transform: uppercase; letter-spacing: 0.5px;">Trợ lý AI</span>';
+            } else if (sender === 'admin') {
+                labelHtml = '<span class="message-label" style="font-size: 10px; font-weight: 700; color: #2e7d32; margin-bottom: 4px; display: block; text-transform: uppercase; letter-spacing: 0.5px;">Nhân viên tư vấn</span>';
+            } else if (sender === 'user') {
+                labelHtml = '<span class="message-label" style="font-size: 10px; font-weight: 700; color: rgba(255,255,255,0.8); margin-bottom: 4px; display: block; text-transform: uppercase; letter-spacing: 0.5px;">Bạn</span>';
+            }
+            messageContent.innerHTML = labelHtml + content;
 
             const messageTime = document.createElement('div');
             messageTime.className = 'message-time';
-            messageTime.textContent = new Date().toLocaleTimeString('vi-VN', {
+            messageTime.textContent = timestamp ? timestamp : new Date().toLocaleTimeString('vi-VN', {
                 hour: '2-digit',
                 minute: '2-digit'
             });
@@ -416,6 +581,8 @@
 
             chatMessages.appendChild(messageDiv);
             chatMessages.scrollTop = chatMessages.scrollHeight;
+
+            return messageDiv;
         }
 
         function showTypingIndicator() {
@@ -436,11 +603,46 @@
             @endif
         }
 
-        // Focus on input when page loads
+        function syncMessages() {
+            fetch('{{ route("user.chatbox.sync") }}?last_id=' + lastMessageId)
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success && data.messages.length > 0) {
+                        // Ẩn welcome message
+                        const welcomeMsg = document.getElementById('welcomeMessage');
+                        if (welcomeMsg) {
+                            welcomeMsg.style.display = 'none';
+                        }
+
+                        data.messages.forEach(msg => {
+                            // Bỏ qua nếu tin nhắn này đã tồn tại trong DOM
+                            if (document.querySelector(`[data-msg-id="${msg.id}"]`)) {
+                                return;
+                            }
+
+                            // Cập nhật lastMessageId
+                            if (msg.id > lastMessageId) {
+                                lastMessageId = msg.id;
+                            }
+
+                            // Hiển thị tin nhắn
+                            if (msg.sender !== 'user') {
+                                hideTypingIndicator();
+                                addMessage(msg.message, msg.sender, msg.timestamp, msg.id);
+                            } else {
+                                addMessage(msg.message, 'user', msg.timestamp, msg.id);
+                            }
+                        });
+                    }
+                })
+                .catch(error => console.error('Error syncing messages:', error));
+        }
+
+        // Focus vào ô nhập khi load trang
         messageInput.focus();
     });
 
-    // Function for suggestion chips
+    // Hàm chọn nhanh từ gợi ý
     function sendSuggestion(message) {
         document.getElementById('messageInput').value = message;
         document.getElementById('chatForm').dispatchEvent(new Event('submit'));
